@@ -10,7 +10,13 @@
 namespace i4004 {
 
 constexpr size_t ROM_SIZE = 4096;
-constexpr size_t RAM_NIBBLES = 1024;
+constexpr size_t RAM_BANKS = 8;
+constexpr size_t RAM_CHIPS_PER_BANK = 4;
+constexpr size_t RAM_DATA_NIBBLES_PER_CHIP = 64;
+constexpr size_t RAM_STATUS_NIBBLES_PER_CHIP = 16;
+constexpr size_t RAM_DATA_NIBBLES = RAM_BANKS * RAM_CHIPS_PER_BANK * RAM_DATA_NIBBLES_PER_CHIP;
+constexpr size_t RAM_STATUS_NIBBLES = RAM_BANKS * RAM_CHIPS_PER_BANK * RAM_STATUS_NIBBLES_PER_CHIP;
+constexpr size_t RAM_NIBBLES = RAM_DATA_NIBBLES;
 constexpr uint32_t MAX_CLOCK_HZ = 740000;
 constexpr uint8_t CLOCKS_PER_INSTRUCTION_CYCLE = 8;
 
@@ -29,9 +35,11 @@ struct Cpu4004 {
     std::array<uint16_t, 3> stack{};  // three-level hardware return stack
     uint8_t sp = 0;
     std::array<uint8_t, ROM_SIZE> rom{};
-    std::array<Nibble, RAM_NIBBLES> ram{};
-    uint16_t ram_addr = 0;
-    uint8_t current_rom_port = 0;
+    std::array<Nibble, RAM_DATA_NIBBLES> ram{};
+    std::array<Nibble, RAM_STATUS_NIBBLES> ram_status{};
+    uint8_t ram_addr = 0;          // 8-bit address latched by SRC for the selected 4002 bank.
+    uint8_t current_ram_bank = 0;  // logical 4002 RAM bank selected by DCL truth table; reset selects bank 0.
+    uint8_t current_rom_port = 0;  // 4001 ROM I/O port selected by SRC.
     bool halted = false;
     uint8_t last_opcode = 0;
     uint64_t clock_count = 0;

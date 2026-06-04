@@ -43,6 +43,6 @@ asm {
     FIM R0, 0
     SRC R0
     LDM 4
-    OUT
+    WRR
 }
 x = in(0);

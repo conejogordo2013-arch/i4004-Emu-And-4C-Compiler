@@ -4,5 +4,5 @@ ORG $000
 start:  FIM R0, $00
         SRC R0
         LDM 4
-        OUT
+        WRR
 stop:   JUN stop

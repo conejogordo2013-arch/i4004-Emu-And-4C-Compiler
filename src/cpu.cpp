@@ -8,6 +8,10 @@ namespace i4004 {
 
 static Nibble nib(uint8_t v) { return static_cast<Nibble>(v & 0x0f); }
 static uint16_t addr12(uint16_t v) { return static_cast<uint16_t>(v & 0x0fff); }
+static uint8_t dcl_bank(uint8_t acc) {
+    static constexpr uint8_t bank_for_code[] = {0, 1, 2, 4, 3, 5, 6, 7};
+    return bank_for_code[acc & 0x07];
+}
 
 bool is_two_word_instruction(uint8_t op) {
     const uint8_t hi = op >> 4;
@@ -50,7 +54,7 @@ std::string decode_mnemonic(uint8_t op, uint8_t next) {
     case 0xc: s << "BBL " << unsigned(lo); break;
     case 0xd: s << "LDM " << unsigned(lo); break;
     case 0xe: {
-        static const char* names[] = {"WRM","WMP","WRR/OUT","WPM","WR0","WR1","WR2","WR3","SBM","RDM","RDR/IN","ADM","RD0","RD1","RD2","RD3"};
+        static const char* names[] = {"WRM","WMP","WRR","WPM","WR0","WR1","WR2","WR3","SBM","RDM","RDR","ADM","RD0","RD1","RD2","RD3"};
         s << names[lo]; break;
     }
     case 0xf: {
@@ -62,7 +66,7 @@ std::string decode_mnemonic(uint8_t op, uint8_t next) {
 
 void Cpu4004::reset() {
     r.fill(0); acc = 0; carry = false; test = false; pc = 0; stack.fill(0); sp = 0;
-    ram.fill(0); ram_addr = 0; current_rom_port = 0; halted = false; last_opcode = 0;
+    ram.fill(0); ram_status.fill(0); ram_addr = 0; current_ram_bank = 0; current_rom_port = 0; halted = false; last_opcode = 0;
     clock_count = 0; instruction_count = 0; trace.clear();
 }
 void Cpu4004::load_rom(const std::vector<uint8_t>& bytes, uint16_t base) {
@@ -86,7 +90,13 @@ void Cpu4004::step(bool debug) {
 
     auto push = [&](uint16_t ret) { stack[sp % 3] = addr12(ret); sp = (sp + 1) % 3; };
     auto pop = [&]() { sp = (sp + 2) % 3; return stack[sp % 3]; };
-    auto rpaddr = [&](uint8_t pair) { return static_cast<uint16_t>(((r[pair] & 0xf) << 4) | (r[pair + 1] & 0xf)); };
+    auto rpaddr = [&](uint8_t pair) { return static_cast<uint8_t>(((r[pair] & 0xf) << 4) | (r[pair + 1] & 0xf)); };
+    auto ram_data_index = [&]() { return static_cast<uint16_t>((current_ram_bank & 0x07) * 256u + ram_addr); };
+    auto ram_status_index = [&](uint8_t status) {
+        const uint8_t chip_and_register = static_cast<uint8_t>(ram_addr >> 4);
+        return static_cast<uint16_t>((current_ram_bank & 0x07) * 64u + chip_and_register * 4u + (status & 0x03));
+    };
+    auto ram_port = [&]() { return static_cast<uint8_t>(((current_ram_bank & 0x07) << 2) | ((ram_addr >> 6) & 0x03)); };
 
     switch (hi) {
     case 0x0: if (op != 0x00) halted = true; break; // 0x01..0x0f are illegal on a real Intel 4004.
@@ -101,7 +111,7 @@ void Cpu4004::step(bool debug) {
         break;
     }
     case 0x2:
-        if (lo & 1) { ram_addr = rpaddr(lo & 0x0e); current_rom_port = r[lo & 0x0e] & 0x0f; }
+        if (lo & 1) { ram_addr = rpaddr(lo & 0x0e); current_rom_port = static_cast<uint8_t>((ram_addr >> 4) & 0x0f); }
         else { const uint8_t v = fetch(); r[lo] = nib(v >> 4); r[lo + 1] = nib(v); }
         break;
     case 0x3:
@@ -120,16 +130,16 @@ void Cpu4004::step(bool debug) {
     case 0xd: acc = nib(lo); break;
     case 0xe:
         switch (lo) {
-        case 0x0: ram[ram_addr % RAM_NIBBLES] = acc; break;          // WRM
-        case 0x1: io.out(0, acc); break;                             // WMP
-        case 0x2: io.out(current_rom_port, acc); break;              // WRR / OUT
-        case 0x3: rom[ram_addr % ROM_SIZE] = acc; break;             // WPM (low nibble model)
-        case 0x4: case 0x5: case 0x6: case 0x7: ram[(ram_addr + lo - 4) % RAM_NIBBLES] = acc; break;
-        case 0x8: { const int diff = int(acc) - int(ram[ram_addr % RAM_NIBBLES]) - (carry ? 1 : 0); acc = nib(diff); carry = diff < 0; break; }
-        case 0x9: acc = ram[ram_addr % RAM_NIBBLES]; break;          // RDM
-        case 0xa: acc = io.in(current_rom_port); break;              // RDR / IN
-        case 0xb: { const uint8_t sum = acc + ram[ram_addr % RAM_NIBBLES] + (carry ? 1 : 0); acc = nib(sum); carry = sum > 0xf; break; }
-        case 0xc: case 0xd: case 0xe: case 0xf: acc = ram[(ram_addr + lo - 12) % RAM_NIBBLES]; break;
+        case 0x0: ram[ram_data_index()] = acc; break;                // WRM
+        case 0x1: io.out(ram_port(), acc); break;                    // WMP
+        case 0x2: io.out(current_rom_port, acc); break;              // WRR
+        case 0x3: rom[ram_data_index() % ROM_SIZE] = acc; break;     // WPM (4008/4009 program RAM model)
+        case 0x4: case 0x5: case 0x6: case 0x7: ram_status[ram_status_index(lo - 4)] = acc; break;
+        case 0x8: { const int diff = int(acc) - int(ram[ram_data_index()]) - (carry ? 1 : 0); acc = nib(diff); carry = diff < 0; break; }
+        case 0x9: acc = ram[ram_data_index()]; break;                // RDM
+        case 0xa: acc = io.in(current_rom_port); break;              // RDR
+        case 0xb: { const uint8_t sum = acc + ram[ram_data_index()] + (carry ? 1 : 0); acc = nib(sum); carry = sum > 0xf; break; }
+        case 0xc: case 0xd: case 0xe: case 0xf: acc = ram_status[ram_status_index(lo - 12)]; break;
         }
         break;
     case 0xf:
@@ -162,7 +172,7 @@ void Cpu4004::step(bool debug) {
             default: acc = 0xf; break;
             }
             break;
-        case 0xd: current_rom_port = acc & 0x7; break;
+        case 0xd: current_ram_bank = dcl_bank(acc); break;
         default: halted = true; break; // 0xfe and 0xff are illegal on a real Intel 4004.
         }
         break;
