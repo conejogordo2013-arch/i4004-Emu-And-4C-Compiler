@@ -25,7 +25,7 @@ The emulator represents the Intel 4004 programmer-visible CPU state with:
 | Scratch registers `R0..R15` | 4 bits | 16 | General 4-bit registers; even/odd pairs form 8-bit register pairs. |
 | Carry flag `C` | 1 bit | 1 | Arithmetic carry/borrow and rotate input/output. |
 | Test flag `T` | 1 bit | 1 | External condition input for conditional branches. |
-| Program counter `PC` | 12 bits | 1 | Addresses 4 KiB of ROM. |
+| Program counter `PC` | 12 bits | 1 | Addresses 4 KiB of ROM; loaders and assemblers reject larger images. |
 | Hardware stack | 12 bits/entry | 3 | Three-level call/return stack for `JMS`/`BBL`. |
 
 All public register writes are masked to 4 bits where appropriate. The program counter is masked to 12 bits after branches, calls, returns, and fetch increments.
@@ -38,15 +38,15 @@ The Intel 4004 has a hardware return stack rather than a RAM stack. The emulator
 
 ### 3.1 ROM
 
-ROM is a byte-addressed 4096-byte program store because 4004 opcodes are 8-bit instruction bytes addressed by the 12-bit PC. Multi-byte instructions fetch immediate bytes from consecutive ROM addresses.
+ROM is a byte-addressed 4096-byte program store because 4004 opcodes are 8-bit instruction bytes addressed by the 12-bit PC. Multi-byte instructions fetch immediate bytes from consecutive ROM addresses. The assembler and emulator fail rather than wrap or truncate images that exceed this hard 4096-byte ceiling.
 
 ### 3.2 RAM
 
-RAM is nibble-based. The reference implementation exposes 1024 4-bit RAM cells. `SRC` selects the active RAM address from a register pair; `RDM`, `WRM`, `ADM`, and `SBM` operate through that selected address.
+RAM is nibble-based. The emulator exposes 1024 4-bit cells for low-level experiments, while the 4CC backend intentionally uses the directly `SRC`-selectable 8-bit RAM window for portable generated code. User 4CC storage is capped at 239 nibbles, with `$ef` reserved for function returns and `$f0..$ff` reserved for expression temporaries. `SRC` selects the active RAM address from a register pair; `RDM`, `WRM`, `ADM`, and `SBM` operate through that selected address.
 
 ### 3.3 Addressing Conventions
 
-- Register pairs use `R0:R1`, `R2:R3`, ..., `R14:R15`.
+- Register pairs use `R0:R1`, `R2:R3`, ..., `R14:R15`; assembler operands for pair instructions must name the even register.
 - A pair forms an 8-bit value: high nibble in the even register and low nibble in the odd register.
 - The emulator maps that pair into the nibble RAM array modulo the configured RAM size.
 
@@ -59,7 +59,7 @@ Each CPU step performs:
 3. **Execute:** perform register, memory, ALU, branch, stack, or I/O side effects.
 4. **Trace/debug:** append a trace entry and optionally print CPU state.
 
-The emulator is intentionally deterministic: one call to `step()` executes exactly one instruction unless the CPU is halted.
+The emulator is intentionally deterministic: one call to `step()` executes exactly one instruction unless an illegal opcode has already stopped execution. One-word instructions add 8 clocks and two-word instructions add 16 clocks to the timing counters; elapsed time is reported against the 740 kHz maximum clock. The real Intel 4004 has no `HLT` instruction; programs that need to stop should branch to a self-loop such as `JUN stop`.
 
 ## 5. Instruction Set Scope
 
@@ -70,7 +70,7 @@ The implementation covers the Intel 4004 instruction families:
 - ALU: `ADD`, `SUB`, `IAC`, `DAC`, `CLB`, `CLC`, `STC`, `CMC`, `CMA`, `RAL`, `RAR`, `TCC`, `TCS`, `DAA`, `KBP`.
 - RAM/I/O group: `WRM`, `WMP`, `WRR`, `WPM`, `WR0..WR3`, `SBM`, `RDM`, `RDR`, `ADM`, `RD0..RD3`, `DCL`.
 
-For host integration, the assembler aliases `OUT` to the ROM-port write instruction and `IN` to the ROM-port read instruction.
+For host integration, the assembler aliases `OUT` to the ROM-port write instruction and `IN` to the ROM-port read instruction. Non-4004 mnemonics such as `HLT`/`HALT` are rejected so emitted ROM bytes remain suitable for real hardware-oriented tooling.
 
 ## 6. I/O System
 
@@ -97,7 +97,8 @@ Core modules:
 - `include/assembler.hpp`: shared assembler/disassembler API.
 - `src/cpu.cpp`: instruction decoding and execution.
 - `src/assembler.cpp`: label-aware Intel 4004 assembler, hex writer, listing generator, and disassembler.
-- `src/asm_cli.cpp`: standalone `.asm` to `.hex`/`.bin`/`.lst`/`.dis` tool.
+- `src/asm_cli.cpp`: standalone `.asm` to `.hex`/`.bin`/`.lst`/`.dis`/`.map` tool.
+- `src/workstation_cli.cpp`: compact assemble/disassemble/run helper for workstation-style edit/build/run loops.
 - `src/emulator_cli.cpp`: ROM loading, stdout port binding, and debugger shell.
 - `src/4cc.cpp`: 4CC compiler frontend and 4004 code generator using the shared assembler core.
 
@@ -116,6 +117,8 @@ struct Cpu4004 {
     std::array<Nibble, RAM_NIBBLES> ram;
     uint16_t ram_addr;
     uint8_t current_rom_port;
+    uint64_t clock_count;
+    uint64_t instruction_count;
     IoRegistry io;
     std::vector<TraceEntry> trace;
     std::set<uint16_t> breakpoints;
@@ -133,12 +136,13 @@ class IoRegistry {
 
 ## 8. Debugger Design
 
-The debugger shell is intentionally small and scriptable:
+The debugger shell and the `i4004ws` helper are intentionally small and scriptable:
 
 | Command | Behavior |
 | --- | --- |
 | `step` | Execute one instruction and print state. |
-| `run` | Continue until halt, breakpoint, or step limit. |
+| `run` | Continue until an illegal opcode stop, breakpoint, or step limit. |
+| `timing` | Print retired instructions, clocks, 740 kHz ceiling, and simulated elapsed microseconds. |
 | `reset` | Reset CPU and reload ROM. |
 | `state` | Print PC, opcode, accumulator, carry, stack pointer, registers. |
 | `break <hex>` | Add a PC breakpoint. |

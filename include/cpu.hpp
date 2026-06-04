@@ -11,6 +11,8 @@ namespace i4004 {
 
 constexpr size_t ROM_SIZE = 4096;
 constexpr size_t RAM_NIBBLES = 1024;
+constexpr uint32_t MAX_CLOCK_HZ = 740000;
+constexpr uint8_t CLOCKS_PER_INSTRUCTION_CYCLE = 8;
 
 struct TraceEntry {
     uint16_t pc;
@@ -32,6 +34,8 @@ struct Cpu4004 {
     uint8_t current_rom_port = 0;
     bool halted = false;
     uint8_t last_opcode = 0;
+    uint64_t clock_count = 0;
+    uint64_t instruction_count = 0;
     IoRegistry io;
     std::vector<TraceEntry> trace;
     std::set<uint16_t> breakpoints;
@@ -43,9 +47,11 @@ struct Cpu4004 {
     void run(size_t max_steps = 100000, bool debug = false);
     void dump_state(std::ostream& os) const;
     void dump_memory(std::ostream& os, bool dump_rom, uint16_t start, uint16_t count) const;
+    void dump_timing(std::ostream& os) const;
     void add_breakpoint(uint16_t address);
 };
 
 std::string decode_mnemonic(uint8_t opcode, uint8_t next = 0);
+uint8_t instruction_clocks(uint8_t opcode);
 
 } // namespace i4004
