@@ -1,0 +1,51 @@
+#pragma once
+#include "io.hpp"
+#include <array>
+#include <cstdint>
+#include <iosfwd>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace i4004 {
+
+constexpr size_t ROM_SIZE = 4096;
+constexpr size_t RAM_NIBBLES = 1024;
+
+struct TraceEntry {
+    uint16_t pc;
+    uint8_t opcode;
+    std::string mnemonic;
+};
+
+struct Cpu4004 {
+    std::array<Nibble, 16> r{};       // sixteen 4-bit scratch registers
+    Nibble acc = 0;                   // 4-bit accumulator
+    bool carry = false;
+    bool test = false;
+    uint16_t pc = 0;                  // 12-bit program counter
+    std::array<uint16_t, 3> stack{};  // three-level hardware return stack
+    uint8_t sp = 0;
+    std::array<uint8_t, ROM_SIZE> rom{};
+    std::array<Nibble, RAM_NIBBLES> ram{};
+    uint16_t ram_addr = 0;
+    uint8_t current_rom_port = 0;
+    bool halted = false;
+    uint8_t last_opcode = 0;
+    IoRegistry io;
+    std::vector<TraceEntry> trace;
+    std::set<uint16_t> breakpoints;
+
+    void reset();
+    void load_rom(const std::vector<uint8_t>& bytes, uint16_t base = 0);
+    uint8_t fetch();
+    void step(bool debug = false);
+    void run(size_t max_steps = 100000, bool debug = false);
+    void dump_state(std::ostream& os) const;
+    void dump_memory(std::ostream& os, bool dump_rom, uint16_t start, uint16_t count) const;
+    void add_breakpoint(uint16_t address);
+};
+
+std::string decode_mnemonic(uint8_t opcode, uint8_t next = 0);
+
+} // namespace i4004

@@ -1,0 +1,48 @@
+#include "stdio.h4"
+#include "stdlib.h4"
+#include "math.h4"
+#include "gfx.h4"
+
+#define START 1
+
+struct Mouse {
+    nibble x;
+    nibble y;
+    nibble btn;
+};
+
+function add(nibble a, nibble b) {
+    return a + b;
+}
+
+const nibble MAX = 15;
+bit pressed;
+nibble data[4];
+byte packed;
+addr ptr;
+Mouse mouse;
+nibble x;
+
+data[0] = START;
+data[1] = 2;
+packed = 0x2a;
+ptr = 10;
+mouse.x = data[0];
+mouse.y = data[1];
+mouse.btn = 1;
+x = add(mouse.x, mouse.y);
+pressed = !(x == 0) && (x > 2 || x == MAX);
+if (pressed) {
+    call print(x);
+} else {
+    out(0, 0);
+}
+call print(clamp(9, 0, 5));
+call gfx_pixel(mouse.x, mouse.y, pressed);
+asm {
+    FIM R0, 0
+    SRC R0
+    LDM 4
+    OUT
+}
+x = in(0);

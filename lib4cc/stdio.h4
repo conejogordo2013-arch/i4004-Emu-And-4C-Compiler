@@ -1,0 +1,4 @@
+function print(nibble value) {
+    out(0, value);
+    return value;
+}

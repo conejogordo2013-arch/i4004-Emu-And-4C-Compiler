@@ -1,0 +1,37 @@
+#define START 2
+struct Pair {
+    nibble left;
+    nibble right;
+};
+
+fn ping() {
+    out(9);
+    return START;
+}
+
+const nibble LIMIT = START;
+Pair p;
+nibble x;
+byte wide;
+addr ptr;
+wide = 0x2a;
+ptr = 0x0f;
+
+p.left = LIMIT;
+p.right = 1;
+x = ping();
+while (p.left > 0) {
+    out(p.left);
+    p.left = p.left - 1;
+}
+if (x == 2) {
+    out(x);
+} else {
+    out(0);
+}
+again:
+out(p.right);
+goto done;
+out(0);
+done:
+call ping();

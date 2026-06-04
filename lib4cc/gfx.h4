@@ -1,0 +1,7 @@
+#define GFX_PORT 2
+function gfx_pixel(nibble x, nibble y, nibble color) {
+    out(GFX_PORT, x);
+    out(GFX_PORT, y);
+    out(GFX_PORT, color);
+    return color;
+}
