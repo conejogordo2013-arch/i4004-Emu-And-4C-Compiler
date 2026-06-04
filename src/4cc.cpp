@@ -1,7 +1,9 @@
 #include <cctype>
 #include "assembler.hpp"
+#include "cpu.hpp"
 #include <cstdint>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <set>
@@ -494,10 +496,13 @@ struct CodeGen {
     std::map<std::string, Symbol> symbols;
     int next_ram = 0;
     int label_id = 0;
-    int return_slot = 0xef;
-    int temp_base = 0xf0;
+    static constexpr int ram_selectable_nibbles = 0x100;
+    static constexpr int user_ram_limit = 0xef;
+    int return_slot = user_ram_limit;
+    int temp_base = return_slot + 1;
     int temp_depth = 0;
     std::ostringstream asm_out;
+    std::vector<std::string> memory_map;
 
     int type_width(const std::string& type) const {
         if (type == "bit") return 1;
@@ -535,26 +540,50 @@ struct CodeGen {
         return {name.substr(0, open), literal_or_const(name.substr(open + 1, close - open - 1))};
     }
 
+    void require_ram_range(int address, int width, const std::string& name) const {
+        if (address < 0 || width < 0 || address + width > ram_selectable_nibbles) {
+            throw std::runtime_error("symbol uses RAM outside the 4004-selectable 8-bit RAM window: " + name);
+        }
+    }
+
+    void reserve_user_ram(int width, const std::string& name) const {
+        if (next_ram + width > user_ram_limit) {
+            throw std::runtime_error("4CC RAM exhausted by " + name + ": user storage is limited to 239 nibbles before return/temp slots");
+        }
+    }
+
     void declare_storage_symbol(const std::string& type, const std::string& name, int address, int width, int element_width = 1, int array_len = 0) {
+        require_ram_range(address, width, name);
         symbols[name] = {type, address, width, false, 0, element_width, array_len};
+    }
+
+    void record_memory_symbol(const std::string& name, int address, int width, const std::string& type) {
+        std::ostringstream row;
+        row << std::hex << std::setw(2) << std::setfill('0') << address << " "
+            << std::dec << width << " " << type << " " << name;
+        memory_map.push_back(row.str());
     }
 
     void declare_flat(const std::string& type, const std::string& name) {
         const auto [base_name, array_len] = split_array_decl(name);
         const int elem_width = type_width(type);
         const int count = array_len > 0 ? array_len : 1;
+        reserve_user_ram(elem_width * count, base_name);
+        const int allocated_base = next_ram;
         if (Parser::is_builtin_type(type)) {
             declare_storage_symbol(type, base_name, next_ram, elem_width * count, elem_width, array_len);
             for (int i = 0; i < count; ++i) {
                 declare_storage_symbol(type, base_name + "[" + std::to_string(i) + "]", next_ram + i * elem_width, elem_width);
             }
             next_ram += elem_width * count;
+            record_memory_symbol(base_name, allocated_base, elem_width * count, type);
             return;
         }
         const int base = next_ram;
         declare_storage_symbol(type, base_name, base, elem_width * count, elem_width, array_len);
         for (int i = 0; i < count; ++i) declare_struct_instance(type, base_name + (array_len > 0 ? "[" + std::to_string(i) + "]" : ""), base + i * elem_width);
         next_ram = base + elem_width * count;
+        record_memory_symbol(base_name, base, elem_width * count, type);
     }
 
     void declare_struct_instance(const std::string& type, const std::string& name, int base) {
@@ -687,6 +716,7 @@ struct CodeGen {
             return;
         }
         const int temp = temp_base + temp_depth++;
+        if (temp >= ram_selectable_nibbles) throw std::runtime_error("expression is too deep for the 4004 temp RAM window");
         emit_expr(e.kids[0]);
         store_acc(temp);
         emit_expr(e.kids[1]);
@@ -830,6 +860,19 @@ struct CodeGen {
         for (const Stmt& stmt : body) emit_stmt(stmt);
     }
 
+    std::string memory_report(size_t rom_bytes) const {
+        std::ostringstream out;
+        out << "ROM_BYTES " << rom_bytes << "\n";
+        out << "ROM_FREE " << (i4004::ROM_SIZE - rom_bytes) << "\n";
+        out << "RAM_USER_NIBBLES " << next_ram << "\n";
+        out << "RAM_USER_FREE " << (user_ram_limit - next_ram) << "\n";
+        out << "RETURN_SLOT ef\n";
+        out << "TEMP_SLOTS f0-ff\n";
+        out << "SYMBOLS\n";
+        for (const std::string& row : memory_map) out << row << "\n";
+        return out.str();
+    }
+
     std::string generate() {
         asm_out << "; 4CC generated Intel 4004 assembly\nJMP __main\n";
         for (const Function& fn : p.functions) {
@@ -840,16 +883,18 @@ struct CodeGen {
         }
         asm_out << "__main:\n";
         emit_block(p.globals);
-        asm_out << "HLT\n";
+        asm_out << "__stop:\nJUN __stop\n";
         return asm_out.str();
     }
 };
 
-void write_outputs(const std::string& prefix, const std::string& asm_code, const std::vector<uint8_t>& bytes) {
+void write_outputs(const std::string& prefix, const std::string& asm_code, const std::vector<uint8_t>& bytes, const std::string& map_text) {
     std::ofstream asm_file(prefix + ".asm");
     asm_file << asm_code;
     std::ofstream hex(prefix + ".hex");
     hex << i4004::bytes_to_hex(bytes);
+    std::ofstream map(prefix + ".map");
+    map << map_text;
 }
 
 } // namespace
@@ -864,7 +909,8 @@ int main(int argc, char** argv) {
         Program program = parser.parse_program();
         CodeGen gen(program);
         const std::string asm_code = gen.generate();
-        write_outputs(argv[2], asm_code, i4004::assemble_bytes(asm_code));
+        const std::vector<uint8_t> bytes = i4004::assemble_bytes(asm_code);
+        write_outputs(argv[2], asm_code, bytes, gen.memory_report(bytes.size()));
     } catch (const std::exception& e) {
         std::cerr << "4cc: " << e.what() << "\n";
         return 1;

@@ -62,8 +62,8 @@ int parse_register(const std::string& token) {
 }
 
 int parse_pair(const std::string& token) {
-    int r = parse_register(token);
-    if (r & 1) --r;
+    const int r = parse_register(token);
+    if (r & 1) throw std::runtime_error("register pair must start on an even register: " + token);
     return r & 0x0e;
 }
 
@@ -165,7 +165,6 @@ std::vector<uint8_t> emit_instruction(const ParsedLine& line, const std::map<std
         return b;
     }
     if (op == "NOP") { need(0); b.push_back(0x00); }
-    else if (op == "HLT" || op == "HALT") { need(0); b.push_back(0xfe); }
     else if (op == "JCN") { need(2); b.push_back(0x10 | nib(val(0), "JCN condition")); b.push_back(jtarget(1)); }
     else if (cond >= 0) { need(1); b.push_back(0x10 | cond); b.push_back(jtarget(0)); }
     else if (op == "FIM") { need(2); b.push_back(0x20 | parse_pair(a[0])); b.push_back(u8(val(1), "FIM immediate")); }
@@ -270,6 +269,9 @@ AssemblyResult assemble_source(const std::string& source) {
         for (uint8_t x : emitted) listing << std::setw(2) << unsigned(x) << ' ';
         listing << "  " << trim(strip_comment(line.original));
         result.listing.push_back(listing.str());
+        if (result.bytes.size() + emitted.size() > ROM_SIZE) {
+            throw std::runtime_error("line " + std::to_string(line.line) + ": program exceeds the Intel 4004 4096-byte ROM address space");
+        }
         result.bytes.insert(result.bytes.end(), emitted.begin(), emitted.end());
         pc = addr12(pc + static_cast<uint16_t>(emitted.size()), "program counter");
     }

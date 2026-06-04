@@ -34,10 +34,71 @@ if [[ "${asm_roundtrip_output}" != "921219" ]]; then
 fi
 printf '%s\n' "${asm_roundtrip_output}"
 
-./i4004asm examples/manual.asm examples/manual --bin --dis
+./i4004asm examples/manual.asm examples/manual --bin --dis --map
 manual_output="$(./emulator examples/manual.hex --run | tr -d '\n')"
 if [[ "${manual_output}" != "4" ]]; then
     echo "expected manual assembly output 4, got ${manual_output}" >&2
     exit 1
 fi
 printf '%s\n' "${manual_output}"
+
+if ./i4004asm <(printf 'HLT\n') /tmp/i4004_bad_halt >/tmp/i4004_bad_halt.out 2>&1; then
+    echo "expected HLT to be rejected because the real i4004 has no halt opcode" >&2
+    exit 1
+fi
+
+if ./i4004asm <(printf 'FIM R1, $12\n') /tmp/i4004_bad_pair >/tmp/i4004_bad_pair.out 2>&1; then
+    echo "expected odd register pair FIM R1 to be rejected" >&2
+    exit 1
+fi
+
+if rg -q '\bfe\b' examples/test.hex examples/full.hex examples/complete.hex; then
+    echo "generated 4CC ROMs must not contain the old pseudo-HLT opcode fe" >&2
+    exit 1
+fi
+
+rom_stats="$(./emulator examples/manual.hex --run --max-steps 4 --stats 2>&1 >/tmp/i4004_manual_stats.out)"
+if [[ "$(tr -d '\n' </tmp/i4004_manual_stats.out)" != "4" ]]; then
+    echo "expected stats run to preserve program stdout nibble 4" >&2
+    exit 1
+fi
+if [[ "${rom_stats}" != *"instructions=4 clocks=40 max_clock_hz=740000"* ]]; then
+    echo "expected timing stats to account for 4004 instruction clocks, got ${rom_stats}" >&2
+    exit 1
+fi
+
+if ./i4004asm <(printf 'ORG $fff\nJUN $000\n') /tmp/i4004_rom_overflow >/tmp/i4004_rom_overflow.out 2>&1; then
+    echo "expected ROM overflow past 4096 bytes to be rejected" >&2
+    exit 1
+fi
+
+printf 'nibble data[240];\n' >/tmp/i4004_ram_overflow.c4
+if ./4cc /tmp/i4004_ram_overflow.c4 /tmp/i4004_ram_overflow >/tmp/i4004_ram_overflow.out 2>&1; then
+    echo "expected 4CC RAM overflow past the reserved 4004 window to be rejected" >&2
+    exit 1
+fi
+
+if [[ ! -f examples/test.map ]] || ! rg -q '^RAM_USER_NIBBLES ' examples/test.map; then
+    echo "expected 4CC to write a RAM/ROM map for workstation planning" >&2
+    exit 1
+fi
+
+if [[ ! -f examples/manual.map ]] || ! rg -q '^ROM_FREE ' examples/manual.map; then
+    echo "expected i4004asm --map to write ROM budget information" >&2
+    exit 1
+fi
+
+./i4004ws asm examples/manual.asm /tmp/i4004_ws_manual >/tmp/i4004_ws_asm.out
+if ! rg -q 'assembled 7 bytes' /tmp/i4004_ws_asm.out; then
+    echo "expected workstation asm helper to report assembled size" >&2
+    exit 1
+fi
+ws_output="$(./i4004ws run /tmp/i4004_ws_manual.hex 4 2>/tmp/i4004_ws_run.err | tr -d '\n')"
+if [[ "${ws_output}" != "4" ]]; then
+    echo "expected workstation run helper output 4, got ${ws_output}" >&2
+    exit 1
+fi
+if ! rg -q 'instructions=4 clocks=40' /tmp/i4004_ws_run.err; then
+    echo "expected workstation run helper to report timing stats" >&2
+    exit 1
+fi

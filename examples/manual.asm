@@ -5,4 +5,4 @@ start:  FIM R0, $00
         SRC R0
         LDM 4
         OUT
-        HLT
+stop:   JUN stop
