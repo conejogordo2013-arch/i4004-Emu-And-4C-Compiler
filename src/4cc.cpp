@@ -641,6 +641,16 @@ struct CodeGen {
         asm_out << "FIM R0, $" << std::hex << (address & 0xff) << std::dec << "\nSRC R0\n";
     }
 
+    void emit_jcn(int condition, const std::string& target) {
+        asm_out << "JCN $" << std::hex << (condition & 0x0f) << std::dec << ", " << target << "\n";
+    }
+
+    void emit_jz(const std::string& target) { emit_jcn(0x4, target); }
+    void emit_jnz(const std::string& target) { emit_jcn(0xc, target); }
+    void emit_jc(const std::string& target) { emit_jcn(0x2, target); }
+    void emit_jnc(const std::string& target) { emit_jcn(0xa, target); }
+    void emit_jun(const std::string& target) { asm_out << "JUN " << target << "\n"; }
+
     void store_acc(int address) {
         select_mem(address);
         asm_out << "WRM\n";
@@ -673,7 +683,7 @@ struct CodeGen {
         if (name == "in") {
             if (args.size() != 1) throw std::runtime_error("in(port) expects one argument");
             const int port = const_eval(args[0]) & 0x0f;
-            asm_out << "FIM R0, $" << std::hex << ((port & 0x0f) << 4) << std::dec << "\nSRC R0\nIN\n";
+            asm_out << "FIM R0, $" << std::hex << ((port & 0x0f) << 4) << std::dec << "\nSRC R0\nRDR\n";
             return;
         }
         const Function* fn = find_function(name);
@@ -712,7 +722,10 @@ struct CodeGen {
             const std::string yes = new_label("not_yes");
             const std::string done = new_label("not_done");
             emit_expr(e.kids[0]);
-            asm_out << "JZ " << yes << "\nLDM 0\nJMP " << done << "\n" << yes << ":\nLDM 1\n" << done << ":\n";
+            emit_jz(yes);
+            asm_out << "LDM 0\n";
+            emit_jun(done);
+            asm_out << yes << ":\nLDM 1\n" << done << ":\n";
             return;
         }
         const int temp = temp_base + temp_depth++;
@@ -734,31 +747,48 @@ struct CodeGen {
     void emit_logical_and() {
         const std::string false_label = new_label("and_false");
         const std::string done = new_label("and_done");
-        asm_out << "JZ " << false_label << "\nLD R14\nJZ " << false_label << "\nLDM 1\nJMP " << done << "\n" << false_label << ":\nLDM 0\n" << done << ":\n";
+        emit_jz(false_label);
+        asm_out << "LD R14\n";
+        emit_jz(false_label);
+        asm_out << "LDM 1\n";
+        emit_jun(done);
+        asm_out << false_label << ":\nLDM 0\n" << done << ":\n";
     }
 
     void emit_logical_or() {
         const std::string true_label = new_label("or_true");
         const std::string done = new_label("or_done");
-        asm_out << "JNZ " << true_label << "\nLD R14\nJNZ " << true_label << "\nLDM 0\nJMP " << done << "\n" << true_label << ":\nLDM 1\n" << done << ":\n";
+        emit_jnz(true_label);
+        asm_out << "LD R14\n";
+        emit_jnz(true_label);
+        asm_out << "LDM 0\n";
+        emit_jun(done);
+        asm_out << true_label << ":\nLDM 1\n" << done << ":\n";
     }
 
     void emit_compare(const std::string& op) {
         const std::string yes = new_label("cmp_yes");
         const std::string done = new_label("cmp_done");
         asm_out << "CLC\nSUB R14\n";
-        if (op == "==") asm_out << "JZ " << yes << "\n";
-        else if (op == "!=") asm_out << "JNZ " << yes << "\n";
-        else if (op == "<") asm_out << "JC " << yes << "\n";
-        else if (op == ">=") asm_out << "JNC " << yes << "\n";
+        if (op == "==") emit_jz(yes);
+        else if (op == "!=") emit_jnz(yes);
+        else if (op == "<") emit_jc(yes);
+        else if (op == ">=") emit_jnc(yes);
         else if (op == ">") {
-            asm_out << "JC " << done << "\nJZ " << done << "\nJMP " << yes << "\n";
-            asm_out << done << ":\nLDM 0\nJMP " << done << "_end\n" << yes << ":\nLDM 1\n" << done << "_end:\n";
+            emit_jc(done);
+            emit_jz(done);
+            emit_jun(yes);
+            asm_out << done << ":\nLDM 0\n";
+            emit_jun(done + "_end");
+            asm_out << yes << ":\nLDM 1\n" << done << "_end:\n";
             return;
         } else if (op == "<=") {
-            asm_out << "JC " << yes << "\nJZ " << yes << "\n";
+            emit_jc(yes);
+            emit_jz(yes);
         }
-        asm_out << "LDM 0\nJMP " << done << "\n" << yes << ":\nLDM 1\n" << done << ":\n";
+        asm_out << "LDM 0\n";
+        emit_jun(done);
+        asm_out << yes << ":\nLDM 1\n" << done << ":\n";
     }
 
 
@@ -769,7 +799,10 @@ struct CodeGen {
             if (symbol.type == "bit") {
                 const std::string one = new_label("bit_one");
                 const std::string done = new_label("bit_done");
-                asm_out << "JZ " << done << "\nLDM 1\nJMP " << one << "\n" << done << ":\nLDM 0\n" << one << ":\n";
+                emit_jz(done);
+                asm_out << "LDM 1\n";
+                emit_jun(one);
+                asm_out << done << ":\nLDM 0\n" << one << ":\n";
             }
             store_acc(symbol.address);
             return;
@@ -815,11 +848,11 @@ struct CodeGen {
                 value_expr = &s.exprs[1];
             }
             emit_expr(*value_expr);
-            asm_out << "FIM R0, $" << std::hex << ((port & 0x0f) << 4) << std::dec << "\nSRC R0\nOUT\n";
+            asm_out << "FIM R0, $" << std::hex << ((port & 0x0f) << 4) << std::dec << "\nSRC R0\nWRR\n";
             return;
         }
         if (s.op == "label") { asm_out << s.value << ":\n"; return; }
-        if (s.op == "goto") { asm_out << "JMP " << s.value << "\n"; return; }
+        if (s.op == "goto") { emit_jun(s.value); return; }
         if (s.op == "call") { emit_call(s.value, s.exprs); return; }
         if (s.op == "asm") { asm_out << s.value << "\n"; return; }
         if (s.op == "return") {
@@ -834,10 +867,11 @@ struct CodeGen {
             const std::string else_label = new_label("else");
             const std::string end = new_label("endif");
             emit_expr(s.exprs[0]);
-            asm_out << "JZ " << (s.else_body.empty() ? end : else_label) << "\n";
+            emit_jz(s.else_body.empty() ? end : else_label);
             emit_block(s.body);
             if (!s.else_body.empty()) {
-                asm_out << "JMP " << end << "\n" << else_label << ":\n";
+                emit_jun(end);
+                asm_out << else_label << ":\n";
                 emit_block(s.else_body);
             }
             asm_out << end << ":\n";
@@ -848,9 +882,10 @@ struct CodeGen {
             const std::string end = new_label("wend");
             asm_out << start << ":\n";
             emit_expr(s.exprs[0]);
-            asm_out << "JZ " << end << "\n";
+            emit_jz(end);
             emit_block(s.body);
-            asm_out << "JMP " << start << "\n" << end << ":\n";
+            emit_jun(start);
+            asm_out << end << ":\n";
             return;
         }
         throw std::runtime_error("unknown statement: " + s.op);
@@ -874,7 +909,7 @@ struct CodeGen {
     }
 
     std::string generate() {
-        asm_out << "; 4CC generated Intel 4004 assembly\nJMP __main\n";
+        asm_out << "; 4CC generated Intel 4004 assembly\nJUN __main\n";
         for (const Function& fn : p.functions) {
             for (const Param& param : fn.params) if (!symbols.count(param.name)) declare_flat(param.type, param.name);
             asm_out << fn.name << ":\n";

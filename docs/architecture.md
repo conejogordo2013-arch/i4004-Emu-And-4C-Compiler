@@ -42,13 +42,13 @@ ROM is a byte-addressed 4096-byte program store because 4004 opcodes are 8-bit i
 
 ### 3.2 RAM
 
-RAM is nibble-based. The emulator exposes 1024 4-bit cells for low-level experiments, while the 4CC backend intentionally uses the directly `SRC`-selectable 8-bit RAM window for portable generated code. User 4CC storage is capped at 239 nibbles, with `$ef` reserved for function returns and `$f0..$ff` reserved for expression temporaries. `SRC` selects the active RAM address from a register pair; `RDM`, `WRM`, `ADM`, and `SBM` operate through that selected address.
+RAM is nibble-based and follows the 4002 organization: each logical DCL-selected bank contains four 4002 RAM chips, each chip has 64 data nibbles and 16 status nibbles, and the emulator exposes all eight logical DCL bank combinations (2048 data nibbles plus 512 status nibbles). `DCL` decodes the low three accumulator bits with the Intel command-line truth table (`000->0`, `001->1`, `010->2`, `100->3`, `011->4`, `101->5`, `110->6`, `111->7`), reset selects bank 0, and `SRC` latches the 8-bit chip/register/character address inside that bank. `RDM`, `WRM`, `ADM`, and `SBM` operate on the selected data character; `RD0..RD3` and `WR0..WR3` operate on the four status characters for the selected 4002 register. The 4CC backend intentionally uses bank 0 and the directly `SRC`-selectable 8-bit window for portable generated code. User 4CC storage is capped at 239 nibbles, with `$ef` reserved for function returns and `$f0..$ff` reserved for expression temporaries.
 
 ### 3.3 Addressing Conventions
 
 - Register pairs use `R0:R1`, `R2:R3`, ..., `R14:R15`; assembler operands for pair instructions must name the even register.
 - A pair forms an 8-bit value: high nibble in the even register and low nibble in the odd register.
-- The emulator maps that pair into the nibble RAM array modulo the configured RAM size.
+- The emulator maps that pair into the selected 4002 bank without aliasing data characters and status characters.
 
 ## 4. Instruction Cycle
 
@@ -70,7 +70,7 @@ The implementation covers the Intel 4004 instruction families:
 - ALU: `ADD`, `SUB`, `IAC`, `DAC`, `CLB`, `CLC`, `STC`, `CMC`, `CMA`, `RAL`, `RAR`, `TCC`, `TCS`, `DAA`, `KBP`.
 - RAM/I/O group: `WRM`, `WMP`, `WRR`, `WPM`, `WR0..WR3`, `SBM`, `RDM`, `RDR`, `ADM`, `RD0..RD3`, `DCL`.
 
-For host integration, the assembler aliases `OUT` to the ROM-port write instruction and `IN` to the ROM-port read instruction. Non-4004 mnemonics such as `HLT`/`HALT` are rejected so emitted ROM bytes remain suitable for real hardware-oriented tooling.
+For host integration, ROM-port I/O uses the real Intel 4004 `WRR` and `RDR` mnemonics. Non-4004 mnemonics and aliases such as `HLT`/`HALT`, `JMP`, `CALL`, `RET`, `OUT`, `IN`, and `MOV` are rejected so emitted ROM bytes remain suitable for real hardware-oriented tooling.
 
 ## 6. I/O System
 
@@ -114,8 +114,10 @@ struct Cpu4004 {
     std::array<uint16_t, 3> stack;
     uint8_t sp;
     std::array<uint8_t, ROM_SIZE> rom;
-    std::array<Nibble, RAM_NIBBLES> ram;
-    uint16_t ram_addr;
+    std::array<Nibble, RAM_DATA_NIBBLES> ram;
+    std::array<Nibble, RAM_STATUS_NIBBLES> ram_status;
+    uint8_t ram_addr;
+    uint8_t current_ram_bank; // logical bank after DCL truth-table decode
     uint8_t current_rom_port;
     uint64_t clock_count;
     uint64_t instruction_count;
@@ -228,7 +230,7 @@ The current `4cc` executable emits both `.asm` and `.hex` files. The IR is repre
 - `RDM` loads a variable into `A`.
 - `WRM` stores `A` into a variable.
 - Recursive expression temporaries use reserved high RAM cells beginning at `$f0`.
-- `out(expr)` and `out(port, expr)` evaluate into `A`, select a ROM I/O port, and emit `OUT`.
+- `out(expr)` and `out(port, expr)` evaluate into `A`, select a ROM I/O port, and emit `WRR`.
 - `if`, `else`, `while`, labels, `goto`, comparisons, and simple calls use generated labels plus `JCN`, `JUN`, `JMS`, and `BBL` assembly.
 
 ## 12. End-to-End Test Contract
@@ -262,7 +264,7 @@ The example program must demonstrate:
 | `==`, `!=`, `<`, `>`, `<=`, `>=` | Implemented | Subtraction plus `JCN`-based branch synthesis. |
 | `&&`, `||`, `!` | Implemented | Boolean normalization and generated conditional branches. |
 | `if`/`else`, `while` | Implemented | Generated labels and conditional jumps. |
-| labels / `goto` | Implemented | Direct `JUN` pseudo-op via `JMP`. |
+| labels / `goto` | Implemented | Direct real `JUN` instruction. |
 | `fn`/`function`, parameters, `call`, `return expr` | Implemented | Static parameter slots, `JMS`, a hidden return nibble, and `BBL` over the Intel 4004 3-level hardware stack. |
 | `in(port)`, `out(expr)`, `out(port, expr)` | Implemented | Host I/O callback through ROM I/O port reads/writes. |
 | `asm { ... }` | Implemented | Raw Intel 4004 assembly is inserted into generated ASM before shared assembly. |
@@ -273,14 +275,12 @@ Multi-nibble arithmetic and pointer dereference are represented by reserved stor
 
 ## 14. Standalone Intel 4004 Assembler
 
-The assembler is a first-class tool rather than a compiler-only helper. It supports:
+The assembler is a strict Intel 4004 tool rather than a compiler-only helper. It supports:
 
 - labels and 12-bit target resolution,
 - `ORG` for absolute placement in a flat ROM image,
 - `DB`/`.DB`/`BYTE` and `HEX` data emission,
 - Intel 4004 mnemonics for control, register-pair, ALU, RAM, and I/O instructions,
-- convenience aliases `JMP`, `CALL`, `RET`, `OUT`, and `IN`,
-- conditional pseudo-ops `JZ`, `JNZ`, `JC`, `JNC`, `JT`, and `JNT` lowered to `JCN`,
 - `.hex`, optional `.bin`, `.lst`, and `.dis` outputs.
 
 The end-to-end tests compile 4CC to `.asm`, assemble that `.asm` again with `i4004asm`, run the result in the emulator, and also run a hand-written assembly program.

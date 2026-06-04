@@ -52,6 +52,82 @@ if ./i4004asm <(printf 'FIM R1, $12\n') /tmp/i4004_bad_pair >/tmp/i4004_bad_pair
     exit 1
 fi
 
+if ./i4004asm <(printf 'JMP $000\n') /tmp/i4004_bad_jmp_alias >/tmp/i4004_bad_jmp_alias.out 2>&1; then
+    echo "expected JMP alias to be rejected because the real i4004 mnemonic is JUN" >&2
+    exit 1
+fi
+
+if ./i4004asm <(printf 'OUT\n') /tmp/i4004_bad_out_alias >/tmp/i4004_bad_out_alias.out 2>&1; then
+    echo "expected OUT alias to be rejected because the real i4004 mnemonic is WRR" >&2
+    exit 1
+fi
+
+
+cat >/tmp/i4004_status_ram.asm <<'ASM'
+FIM R0, $00
+SRC R0
+LDM 5
+WRM
+LDM 7
+WR0
+RDM
+WRR
+RD0
+WRR
+stop: JUN stop
+ASM
+./i4004asm /tmp/i4004_status_ram.asm /tmp/i4004_status_ram >/tmp/i4004_status_ram_asm.out
+status_ram_output="$(./emulator /tmp/i4004_status_ram.hex --run --max-steps 10 | tr -d '\n')"
+if [[ "${status_ram_output}" != "57" ]]; then
+    echo "expected 4002 data/status RAM to stay separate and output 57, got ${status_ram_output}" >&2
+    exit 1
+fi
+
+
+cat >/tmp/i4004_dcl_bank.asm <<'ASM'
+FIM R0, $00
+SRC R0
+LDM 1
+WRM
+LDM 4
+DCL
+FIM R0, $00
+SRC R0
+LDM 2
+WRM
+LDM 3
+DCL
+FIM R0, $00
+SRC R0
+LDM 3
+WRM
+LDM 0
+DCL
+FIM R0, $00
+SRC R0
+RDM
+WRR
+LDM 4
+DCL
+FIM R0, $00
+SRC R0
+RDM
+WRR
+LDM 3
+DCL
+FIM R0, $00
+SRC R0
+RDM
+WRR
+stop: JUN stop
+ASM
+./i4004asm /tmp/i4004_dcl_bank.asm /tmp/i4004_dcl_bank >/tmp/i4004_dcl_bank_asm.out
+dcl_bank_output="$(./emulator /tmp/i4004_dcl_bank.hex --run --max-steps 34 | tr -d '\n')"
+if [[ "${dcl_bank_output}" != "123" ]]; then
+    echo "expected DCL truth table to map accumulator codes 4 and 3 to separate banks and output 123, got ${dcl_bank_output}" >&2
+    exit 1
+fi
+
 if rg -q '\bfe\b' examples/test.hex examples/full.hex examples/complete.hex; then
     echo "generated 4CC ROMs must not contain the old pseudo-HLT opcode fe" >&2
     exit 1

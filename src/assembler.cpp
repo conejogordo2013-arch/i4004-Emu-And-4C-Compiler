@@ -111,16 +111,6 @@ uint16_t addr12(int v, const std::string& what) {
     return static_cast<uint16_t>(v & 0x0fff);
 }
 
-int jcn_condition(const std::string& op) {
-    const std::string u = upper(op);
-    if (u == "JZ" || u == "JZERO") return 0x4;
-    if (u == "JNZ" || u == "JNOTZERO") return 0xc;
-    if (u == "JC" || u == "JCARRY") return 0x2;
-    if (u == "JNC" || u == "JNOTCARRY") return 0xa;
-    if (u == "JT" || u == "JTEST") return 0x1;
-    if (u == "JNT" || u == "JNOTTEST") return 0x9;
-    return -1;
-}
 
 size_t instr_size(const std::string& op, const std::vector<std::string>& args, const std::map<std::string, uint16_t>& labels, uint16_t pc) {
     const std::string u = upper(op);
@@ -132,10 +122,7 @@ size_t instr_size(const std::string& op, const std::vector<std::string>& args, c
         for (const std::string& a : args) count += (a.size() + 1) / 2;
         return count;
     }
-    if (u == "JCN" || u == "FIM" || u == "JUN" || u == "JMP" || u == "JMS" || u == "ISZ" || jcn_condition(u) >= 0) return 2;
-    if (u == "MOV") return 2;
-    if (u == "CALL") return 2;
-    if (u == "RET") return 1;
+    if (u == "JCN" || u == "FIM" || u == "JUN" || u == "JMS" || u == "ISZ") return 2;
     (void)labels;
     (void)pc;
     return 1;
@@ -151,7 +138,6 @@ std::vector<uint8_t> emit_instruction(const ParsedLine& line, const std::map<std
     auto jtarget = [&](size_t idx) { return u8(val(idx) & 0xff, "JCN target"); };
 
     std::vector<uint8_t> b;
-    const int cond = jcn_condition(op);
     if (op == "ORG") return b;
     if (op == "DB" || op == ".DB" || op == "BYTE" || op == ".BYTE") {
         for (size_t i = 0; i < a.size(); ++i) b.push_back(u8(val(i), "DB value"));
@@ -166,28 +152,25 @@ std::vector<uint8_t> emit_instruction(const ParsedLine& line, const std::map<std
     }
     if (op == "NOP") { need(0); b.push_back(0x00); }
     else if (op == "JCN") { need(2); b.push_back(0x10 | nib(val(0), "JCN condition")); b.push_back(jtarget(1)); }
-    else if (cond >= 0) { need(1); b.push_back(0x10 | cond); b.push_back(jtarget(0)); }
     else if (op == "FIM") { need(2); b.push_back(0x20 | parse_pair(a[0])); b.push_back(u8(val(1), "FIM immediate")); }
     else if (op == "SRC") { need(1); b.push_back(0x21 | parse_pair(a[0])); }
     else if (op == "FIN") { need(1); b.push_back(0x30 | parse_pair(a[0])); }
     else if (op == "JIN") { need(1); b.push_back(0x31 | parse_pair(a[0])); }
-    else if (op == "JUN" || op == "JMP") { need(1); uint16_t x = addr12(val(0), op + " target"); b.push_back(0x40 | ((x >> 8) & 0x0f)); b.push_back(x & 0xff); }
-    else if (op == "JMS" || op == "CALL") { need(1); uint16_t x = addr12(val(0), "JMS target"); b.push_back(0x50 | ((x >> 8) & 0x0f)); b.push_back(x & 0xff); }
+    else if (op == "JUN") { need(1); uint16_t x = addr12(val(0), op + " target"); b.push_back(0x40 | ((x >> 8) & 0x0f)); b.push_back(x & 0xff); }
+    else if (op == "JMS") { need(1); uint16_t x = addr12(val(0), "JMS target"); b.push_back(0x50 | ((x >> 8) & 0x0f)); b.push_back(x & 0xff); }
     else if (op == "INC") { need(1); b.push_back(0x60 | parse_register(a[0])); }
     else if (op == "ISZ") { need(2); b.push_back(0x70 | parse_register(a[0])); b.push_back(jtarget(1)); }
     else if (op == "ADD") { need(1); b.push_back(0x80 | parse_register(a[0])); }
     else if (op == "SUB") { need(1); b.push_back(0x90 | parse_register(a[0])); }
     else if (op == "LD") { need(1); b.push_back(0xa0 | parse_register(a[0])); }
     else if (op == "XCH") { need(1); b.push_back(0xb0 | parse_register(a[0])); }
-    else if (op == "MOV") { need(2); b.push_back(0xa0 | parse_register(a[1])); b.push_back(0xb0 | parse_register(a[0])); }
     else if (op == "BBL") { need(1); b.push_back(0xc0 | nib(val(0), "BBL value")); }
-    else if (op == "RET") { need(0); b.push_back(0xc0); }
     else if (op == "LDM") { need(1); b.push_back(0xd0 | nib(val(0), "LDM value")); }
     else {
         static const std::map<std::string, uint8_t> single = {
-            {"WRM",0xe0},{"WMP",0xe1},{"WRR",0xe2},{"OUT",0xe2},{"WPM",0xe3},
+            {"WRM",0xe0},{"WMP",0xe1},{"WRR",0xe2},{"WPM",0xe3},
             {"WR0",0xe4},{"WR1",0xe5},{"WR2",0xe6},{"WR3",0xe7},{"SBM",0xe8},
-            {"RDM",0xe9},{"RDR",0xea},{"IN",0xea},{"ADM",0xeb},{"RD0",0xec},{"RD1",0xed},{"RD2",0xee},{"RD3",0xef},
+            {"RDM",0xe9},{"RDR",0xea},{"ADM",0xeb},{"RD0",0xec},{"RD1",0xed},{"RD2",0xee},{"RD3",0xef},
             {"CLB",0xf0},{"CLC",0xf1},{"IAC",0xf2},{"CMC",0xf3},{"CMA",0xf4},{"RAL",0xf5},{"RAR",0xf6},{"TCC",0xf7},
             {"DAC",0xf8},{"TCS",0xf9},{"STC",0xfa},{"DAA",0xfb},{"KBP",0xfc},{"DCL",0xfd}
         };
