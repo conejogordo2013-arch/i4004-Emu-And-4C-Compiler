@@ -1,0 +1,9 @@
+/4cc
+/emulator
+/i4004asm
+examples/*.asm
+!examples/manual.asm
+examples/*.hex
+examples/*.bin
+examples/*.lst
+examples/*.dis

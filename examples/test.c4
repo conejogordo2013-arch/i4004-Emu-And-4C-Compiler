@@ -1,0 +1,13 @@
+#define START 3
+nibble x;
+nibble y;
+x = START;
+y = 0;
+while (x) {
+    out(x);
+    y = y + 1;
+    x = x - 1;
+}
+if (y) {
+    out(y);
+}

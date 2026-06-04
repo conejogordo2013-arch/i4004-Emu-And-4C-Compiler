@@ -1,0 +1,3 @@
+function identity(nibble value) {
+    return value;
+}

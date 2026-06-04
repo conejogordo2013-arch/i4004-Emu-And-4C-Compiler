@@ -1,0 +1,23 @@
+function min(nibble a, nibble b) {
+    if (a < b) {
+        return a;
+    } else {
+        return b;
+    }
+}
+function max(nibble a, nibble b) {
+    if (a > b) {
+        return a;
+    } else {
+        return b;
+    }
+}
+function clamp(nibble value, nibble lo, nibble hi) {
+    if (value < lo) {
+        return lo;
+    }
+    if (value > hi) {
+        return hi;
+    }
+    return value;
+}
